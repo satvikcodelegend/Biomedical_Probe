@@ -1,0 +1,13 @@
+.DS_Store
+._*
+.vscode/
+.idea/
+build/
+.pio/
+*.elf
+*.bin
+*.map
+*.o
+*.a
+*.d
+*.tmp

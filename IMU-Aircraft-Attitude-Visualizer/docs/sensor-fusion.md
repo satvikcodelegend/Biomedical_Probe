@@ -1,39 +1,39 @@
-# Sensor Fusion and Attitude Estimation
+# Sensor fusion and attitude estimation
 
-## Sensor inputs
-The QMI8658 supplies acceleration in milligravity (mg) and angular velocity in degrees per second (dps) in the configured driver mode. Acceleration is converted using:
+## What the IMU measures
 
-`a_{m/s^2}=a_{mg}\times0.00980665`
+The QMI8658 is a six-axis inertial sensor: a 3-axis accelerometer plus a 3-axis gyroscope. It does not directly output Roll, Pitch or Yaw.
 
-## Startup gyro calibration
-The firmware collects 400 samples while the board is stationary. For each gyro axis, the arithmetic mean is stored as the bias:
+- Accelerometer: specific force along X, Y and Z. In quasi-static conditions, its direction provides a gravity reference.
+- Gyroscope: angular velocity around X, Y and Z, in degrees per second in the supplied driver configuration.
 
-`b_i=\frac{1}{N}\sum_{k=1}^{N}\omega_{i,k}`
+## Why combine them?
 
-The corrected rate is `ω_corrected = ω_measured − b`. Calibration quality depends on the device remaining still and on sensor temperature and noise.
+| Sensor | Strength | Limitation |
+|---|---|---|
+| Accelerometer | Long-term gravity reference for tilt | Linear acceleration and vibration disturb tilt estimate |
+| Gyroscope | Responsive short-term angular motion | Bias and noise accumulate when integrated |
 
-## Accelerometer tilt
-Under quasi-static conditions and the assumed axis alignment:
+The complementary filter combines the gyro prediction with the accelerometer tilt reference. In this firmware, `COMP_ALPHA = 0.985`, so the blend is 98.5% gyro prediction and 1.5% accelerometer angle. These are weights, not accuracy figures.
 
-`roll_acc = atan2(a_y,a_z)`
+## Startup calibration
 
-`pitch_acc = atan2(-a_x,sqrt(a_y²+a_z²))`
+The application collects 400 gyro samples while the device is expected to be stationary. It averages each axis and subtracts that average from subsequent gyro readings. It also estimates a startup Roll/Pitch reference from accelerometer samples. Keep the board still during this step.
 
-Linear acceleration and vibration can make the accelerometer's gravity estimate unreliable during motion.
+## Current estimator scope
 
-## Complementary filter
-The sketch predicts Roll and Pitch by integrating gyro rates, then blends each prediction with the accelerometer angle:
+The present implementation is a simple axis-aligned complementary filter. It is appropriate as a first prototype but should not be described as a fully general 3D AHRS. In general, body angular rates are coupled to Euler-angle rates. For large multi-axis rotations, consider quaternion integration and a Mahony or Madgwick filter, plus verified sensor-to-body alignment.
 
-`θ_k = α(θ_{k−1}+ω_kΔt)+(1−α)θ_acc,k`
+## Yaw limitation
 
-The implementation uses α = 0.985. This is a filter coefficient, not an accuracy figure. Its suitability depends on sample rate, noise, mounting orientation and motion profile.
+Yaw is integrated from gyro Z. The accelerometer cannot correct yaw because gravity does not provide a horizontal heading reference. Residual gyro bias therefore accumulates as yaw drift. A calibrated magnetometer or external heading reference is needed for stable absolute heading.
 
-## Yaw
-Yaw is integrated from the Z-axis gyro rate. There is no magnetometer in the current application, so no absolute heading correction is available. Bias and noise accumulate into yaw drift.
+## Validation procedure
 
-## Limitations and future work
-- Verify sensor-to-body axis alignment and signs experimentally.
-- Consider quaternion-based orientation estimation for large 3D rotations.
-- Consider a validated AHRS algorithm and magnetometer calibration if absolute heading is needed.
-- Characterize bias, noise and filter response across temperature and motion.
-- Do not use this prototype as a flight-safety instrument.
+1. Place the board still on a level surface and record stationary gyro residuals.
+2. Rotate only one physical axis at a time and confirm which reported axis changes.
+3. Perform known-angle tests (for example, approximately 90° using a mechanical reference).
+4. Repeat after changing mounting orientation; document the sensor-to-aircraft axis mapping.
+5. Test slow tilt and dynamic movement separately to observe accelerometer disturbance.
+6. Record yaw drift over a fixed stationary interval.
+7. Do not claim accuracy until repeatable measurements and an independent reference are available.

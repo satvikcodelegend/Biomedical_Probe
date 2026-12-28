@@ -1,26 +1,63 @@
-# System Architecture
+# System architecture
 
-## Hardware layers
-- **ESP32-S3:** executes sensor acquisition, attitude estimation, touch handling and rendering.
-- **QMI8658:** supplies three-axis acceleration and angular velocity over I²C.
-- **CST816S:** capacitive touch input used to switch display pages.
-- **GC9A01A:** 240 × 240 round LCD driven over SPI.
+## Purpose
 
-## Firmware pipeline
-1. Initialize board peripherals, framebuffer, LCD, touch controller and IMU.
-2. Collect stationary gyro samples and estimate per-axis bias.
-3. Read acceleration and angular velocity periodically.
-4. Convert acceleration from mg to m/s² and compensate gyro bias.
-5. Estimate Roll/Pitch using accelerometer tilt and gyro integration with a complementary filter.
-6. Integrate Z gyro rate for relative yaw.
-7. Rotate the aircraft mesh, project vertices to screen coordinates and rasterize triangles.
-8. Refresh either the aircraft visualization or numerical telemetry screen.
+The system is an embedded orientation-visualization prototype. Its purpose is to convert inertial measurements into a graphical representation of device attitude, not to model real aircraft aerodynamics or provide certified flight information.
+
+## Hardware and communication
+
+```mermaid
+flowchart TB
+    ESP[ESP32-S3 controller]
+    LCD[GC9A01A 240x240 LCD]
+    IMU[QMI8658 six-axis IMU]
+    TOUCH[CST816S touch controller]
+    ESP -- SPI --> LCD
+    ESP -- I2C / SDA GPIO6, SCL GPIO7 --> IMU
+    ESP -- I2C / SDA GPIO6, SCL GPIO7 --> TOUCH
+```
+
+The display is driven over SPI. The IMU and touch controller share the I²C bus and are distinguished by their device addresses. The exact address is detected by the QMI8658 driver during initialization; the previously observed IMU address was 0x6B.
+
+## Software layers
+
+```mermaid
+flowchart TB
+    APP[Application: Doctor_Interface.ino]
+    TYPES[IMU_Graphics_Types.h]
+    FUSION[IMU acquisition, calibration and attitude estimate]
+    MODEL[Aircraft mesh and 3D transformations]
+    UI[Two-screen UI and touch navigation]
+    PAINT[GUI_Paint drawing primitives]
+    LCDDRV[LCD_1in28 display driver]
+    IMUDRV[QMI8658 driver]
+    TOUCHDRV[CST816S driver]
+    HW[ESP32-S3 board hardware]
+    APP --> TYPES
+    APP --> FUSION
+    APP --> MODEL
+    APP --> UI
+    MODEL --> PAINT
+    UI --> PAINT
+    PAINT --> LCDDRV
+    FUSION --> IMUDRV
+    UI --> TOUCHDRV
+    LCDDRV --> HW
+    IMUDRV --> HW
+    TOUCHDRV --> HW
+```
+
+## Runtime sequence
+
+1. Initialize serial, board I/O and display.
+2. Allocate the 240 × 240 RGB565 framebuffer.
+3. Initialize touch and QMI8658.
+4. Average 400 stationary gyro samples and estimate the level reference.
+5. At the nominal 100 Hz interval, acquire acceleration and angular velocity.
+6. Convert acceleration units, subtract gyro bias, estimate Roll/Pitch and integrate relative Yaw.
+7. At the nominal 10 Hz display interval, render the active page into the framebuffer and transfer it to the LCD.
+8. A touch event switches between the aircraft and numerical telemetry pages.
 
 ## Timing
-The sketch schedules IMU updates every 10 ms (nominal 100 Hz), display redraws every 100 ms (nominal 10 Hz), and touch debounce at 350 ms. These are scheduling targets; actual rates depend on bus and rendering execution time.
 
-## Data and memory
-The 240 × 240 RGB565 framebuffer uses 115,200 bytes (112.5 KiB), excluding other heap and stack allocations. The mesh is represented as a static vertex array and a static triangle-face array.
-
-## Design boundaries
-This implementation is a visualization prototype. It does not model aircraft dynamics, estimate geographic heading, or provide a certified attitude reference. The simple axis-aligned gyro-to-angle mapping is an approximation and should not be treated as a general 3D inertial navigation solution.
+The configured intervals are 10 ms for IMU processing and 100 ms for screen drawing. These are scheduling targets; measured throughput should be profiled on the final board and firmware build.

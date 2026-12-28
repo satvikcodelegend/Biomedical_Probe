@@ -1,23 +1,30 @@
-# 3D Aircraft Rendering
+# 3D aircraft rendering pipeline
+
+The aircraft is a small custom low-poly mesh rendered in software. It is not a prebuilt 3D asset or a hardware-accelerated 3D scene.
 
 ## Mesh representation
-The aircraft is a low-poly static mesh. Each vertex is a 3D point `(x,y,z)`; each face stores three vertex indices and color information. The nose points along +X, wing span is along Y and vertical height is along Z.
 
-## Transform pipeline
-1. Read current Roll, Pitch and Yaw estimates.
-2. Convert degrees to radians.
-3. Rotate every model vertex about X (Roll), then Y (Pitch), then Z (Yaw).
-4. Project transformed coordinates to the 240 × 240 display plane.
-5. Rasterize triangle faces into the RGB565 framebuffer.
-6. Transfer the framebuffer to the LCD.
+`aircraftVertices[]` stores 3D points as `Vec3 {x, y, z}`. `aircraftFaces[]` stores triangle indices and two RGB565 colours: fill and edge. The vertex index groups are documented beside the mesh in the sketch.
 
-The rotation order corresponds to `Rz(yaw) × Ry(pitch) × Rx(roll)` for column-vector notation.
+## Rendering stages
 
-## Triangle filling
-The rasterizer sorts triangle vertices by Y, scans horizontal rows, finds edge intersections and draws a horizontal span between the intersections. Screen coordinates are clamped to the display bounds.
+1. **Transform:** `rotate3D()` applies Roll, Pitch and Yaw rotations to each mesh vertex.
+2. **Project:** `project3D()` maps each transformed 3D point to a 2D screen coordinate using an isometric-style projection.
+3. **Depth ordering:** `faceDepth()` estimates face depth; `drawAircraft()` sorts faces far-to-near using a painter's algorithm.
+4. **Rasterize:** `fillTriangle()` finds scanline intersections and fills the triangle; `drawLine()` draws triangle outlines.
+5. **Compose UI:** `renderAircraftScreen()` adds rings, tick marks, axis triad and numerical labels.
+6. **Transfer:** `LCD_1IN28_Display()` sends the RGB565 framebuffer to the LCD.
 
-## Display memory
-A 240 × 240 RGB565 image requires 115,200 bytes (112.5 KiB). Allocation failure is handled by stopping in setup and printing an error to Serial.
+## Why triangles?
 
-## Rendering limitations
-This is a lightweight software renderer. It is not a general 3D engine and does not provide a full depth buffer, perspective camera model, physically based shading or robust hidden-surface elimination. Face ordering and projection are intended for a compact instrument-style visualization.
+Triangles are always planar and are simple to rasterize. A set of triangles can approximate a more complex surface. The current model prioritizes low computational cost and visual clarity on a small microcontroller display.
+
+## Current renderer limitations
+
+- Isometric-style projection, not a physically calibrated perspective camera.
+- Approximate scalar face-depth sorting, not a per-pixel z-buffer.
+- No back-face culling or physically based lighting.
+- No texture mapping or anti-aliasing.
+- Rendering rate is limited by CPU rasterization and LCD transfer.
+
+These are reasonable simplifications for a small demonstrator. A more advanced renderer could add a depth buffer, lighting, clipping, smoother geometry and performance profiling.

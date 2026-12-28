@@ -1,55 +1,170 @@
-# Mathematical Foundations
+# Mathematical foundations
 
-## Coordinate convention
-The aircraft mesh uses X as forward/nose, Y as lateral/wing span and Z as vertical. Roll, Pitch and Yaw are represented as Euler angles in degrees in the application.
+This document explains the equations implemented by the current prototype and the assumptions behind them.
 
-## Unit conversion
-The QMI8658 driver is configured to return acceleration in mg and angular rate in dps:
+## 1. Sensor measurements
 
-`a_{m/s^2}=a_{mg}\times 0.00980665`
+The QMI8658 supplies a three-axis accelerometer vector and a three-axis gyroscope vector:
 
-Angular rate is converted to radians per second only when used in trigonometric or rotation calculations.
+\[
+\mathbf a_m=[a_x,a_y,a_z]^T,\qquad
+\boldsymbol\omega_m=[\omega_x,\omega_y,\omega_z]^T
+\]
 
-## Accelerometer tilt
-Assuming gravity dominates the measured acceleration and the sensor axes match the firmware convention:
+The driver source defines `QMI8658_UINT_MG_DPS`, so acceleration is returned in mg and angular velocity in degrees per second (dps). The application converts acceleration using:
 
-`φ_acc = atan2(a_y,a_z)`
+\[
+1\;mg=0.00980665\;m/s^2
+\]
 
-`θ_acc = atan2(-a_x,√(a_y²+a_z²))`
+The acceleration magnitude is:
 
-These equations provide a tilt reference, not a complete attitude solution. They are corrupted by translational acceleration.
+\[
+\|\mathbf a\|=\sqrt{a_x^2+a_y^2+a_z^2}
+\]
 
-## Gyroscope integration
-For sample interval Δt:
+When stationary, its magnitude should be near standard gravity, approximately 9.80665 m/s², subject to sensor error and orientation.
 
-`θ_gyro,k = θ_(k−1) + ω_k Δt`
+## 2. Accelerometer-based tilt
 
-The firmware estimates a constant startup bias by averaging stationary samples. Residual bias, noise and timing error cause integration drift.
+In quasi-static conditions, the accelerometer's measured specific-force vector provides a direction related to gravity. Under the axis convention assumed by the firmware:
 
-## Complementary filter
-`θ_k = α θ_gyro,k + (1−α) θ_acc,k`
+\[
+\phi_a=\operatorname{atan2}(a_y,a_z)
+\]
 
-The sketch uses α = 0.985 for both Roll and Pitch. The gyro contributes short-term responsiveness; the accelerometer provides a long-term gravity reference. The value is a tuning parameter, not a claim of 98.5% accuracy.
+\[
+\theta_a=\operatorname{atan2}\left(-a_x,\sqrt{a_y^2+a_z^2}\right)
+\]
 
-## Rotation matrices
-The mesh rotation is applied in the order:
+where \(\phi_a\) is the accelerometer Roll estimate and \(\theta_a\) is the accelerometer Pitch estimate. `atan2` preserves quadrant information better than a simple one-argument arctangent.
 
-`P' = Rz(ψ) Ry(θ) Rx(φ) P`
+These equations are not universally correct for every sensor mounting. The board-to-body axis mapping and signs must be measured and documented. Translational acceleration and vibration also contaminate the gravity estimate.
+
+## 3. Gyroscope bias calibration
+
+A simplified measurement model is:
+
+\[
+\omega_m=\omega_{true}+b+n
+\]
+
+where \(b\) is bias and \(n\) is noise. During startup, the device is assumed stationary, so the true angular rate is approximately zero. For N samples:
+
+\[
+\hat b=\frac{1}{N}\sum_{i=1}^{N}\omega_{m,i}
+\]
+
+The application uses N = 400 and subtracts the estimated bias:
+
+\[
+\omega_c=\omega_m-\hat b
+\]
+
+Calibration must be performed with the board motionless. The estimate can be affected by temperature, vibration and sensor warm-up; a single startup estimate does not eliminate all later drift.
+
+## 4. Gyroscope integration
+
+For a small interval \(\Delta t\), a simple angle prediction is:
+
+\[
+\theta_{g,k}=\theta_{k-1}+\omega_{c,k}\Delta t
+\]
+
+The firmware's nominal IMU interval is 10 ms, so the target sample rate is 100 Hz. The actual elapsed interval is calculated from `millis()` and used as \(\Delta t\).
+
+This direct mapping between gyro X/Y/Z and Roll/Pitch/Yaw rates is a simplified, axis-aligned approximation. In general, body angular rates \((p,q,r)\) are not identical to Euler-angle derivatives \((\dot\phi,\dot\theta,\dot\psi)\). At substantial attitudes, proper body-rate-to-Euler-rate kinematics or quaternion integration should be used.
+
+## 5. Complementary filter
+
+The current code fuses the gyro prediction and accelerometer tilt estimate:
+
+\[
+\theta_k=\alpha\theta_{g,k}+(1-\alpha)\theta_{a,k}
+\]
+
+with \(\alpha=0.985\). Thus the gyro prediction has 98.5% of the numerical blend weight and the accelerometer estimate has 1.5%. These percentages describe filter weighting, not sensor accuracy.
+
+The gyro responds well to short-term motion but drifts after integration. The accelerometer provides a long-term gravity reference but is disturbed by linear acceleration. The complementary filter combines these characteristics. The coefficient must be tuned for sample rate, noise, dynamics and mounting; it is not a universal optimum.
+
+For angles near the -180°/+180° wrap boundary, direct weighted averaging can be discontinuous. The present prototype uses a simple wrap helper, not a fully circular-angle fusion implementation. A production implementation should use wrap-aware angle differences or quaternion fusion.
+
+## 6. Yaw and heading observability
+
+The current yaw estimate is:
+
+\[
+\psi_k=\operatorname{wrap}_{[-180^\circ,180^\circ)}(\psi_{k-1}+\omega_{z,c}\Delta t)
+\]
+
+Gravity does not change direction when the device rotates about the vertical axis. Therefore the accelerometer cannot independently observe absolute yaw. Gyroscope integration gives relative yaw, but any residual bias accumulates:
+
+\[
+\epsilon(t)\approx b_{residual}t
+\]
+
+A magnetometer can provide a magnetic-field direction for heading correction after hard-iron/soft-iron calibration and tilt compensation. Other external references may also be used. A six-axis IMU alone cannot provide indefinitely stable absolute yaw.
+
+## 7. 3D rotation
+
+A mesh vertex is represented by:
+
+\[
+P=[x,y,z]^T
+\]
+
+The code applies X, then Y, then Z rotations, represented in matrix form as:
+
+\[
+P'=R_z(\psi)R_y(\theta)R_x(\phi)P
+\]
 
 where:
 
-`Rx(φ) = [[1,0,0],[0,cosφ,−sinφ],[0,sinφ,cosφ]]`
+\[
+R_x(\phi)=\begin{bmatrix}1&0&0\\0&\cos\phi&-\sin\phi\\0&\sin\phi&\cos\phi\end{bmatrix}
+\]
 
-`Ry(θ) = [[cosθ,0,sinθ],[0,1,0],[−sinθ,0,cosθ]]`
+\[
+R_y(\theta)=\begin{bmatrix}\cos\theta&0&\sin\theta\\0&1&0\\-\sin\theta&0&\cos\theta\end{bmatrix}
+\]
 
-`Rz(ψ) = [[cosψ,−sinψ,0],[sinψ,cosψ,0],[0,0,1]]`
+\[
+R_z(\psi)=\begin{bmatrix}\cos\psi&-\sin\psi&0\\\sin\psi&\cos\psi&0\\0&0&1\end{bmatrix}
+\]
 
-The actual code performs these three rotations sequentially. Euler-angle conventions and axis mapping must be checked against the physical board mounting.
+Rotation order matters because 3D rotations are not commutative.
 
-## Projection and rasterization
-After rotation, 3D vertices are projected onto 2D screen coordinates. Triangular faces are then filled using scanline intersections. The framebuffer uses RGB565, requiring 16 bits per pixel:
+## 8. Projection and pixels
 
-`240 × 240 × 2 = 115,200 bytes`
+The current renderer uses a lightweight isometric-style projection rather than a perspective camera. For transformed point \(P'=(x',y',z')\), the sketch maps it approximately as:
 
-## Important caveats
-The implementation's direct mapping of gyro X/Y rates to Euler Roll/Pitch rates is a small-angle/axis-aligned approximation. At arbitrary attitudes, body angular velocity and Euler-angle rates are related by a configuration-dependent transformation. The current yaw integration has no absolute heading reference.
+\[
+u=120+34(x'-y')
+\]
+
+\[
+v=121+16(x'+y')-38z'
+\]
+
+The resulting 2D points define triangles. The rasterizer fills scanlines between triangle edge intersections. Faces are approximately sorted by a scalar depth estimate (painter's algorithm) before drawing. The output is written into a 240 × 240 RGB565 framebuffer.
+
+## 9. Framebuffer memory
+
+RGB565 uses 16 bits (2 bytes) per pixel. A 240 × 240 full-screen buffer therefore requires:
+
+\[
+240\times240\times2=115,200\;bytes
+\]
+
+The display driver transfers this buffer to the GC9A01A panel.
+
+## 10. Recommended next technical improvements
+
+- Confirm the board-to-aircraft axis mapping with controlled single-axis rotations.
+- Use actual elapsed sample time and sensor data-ready status where available.
+- Add temperature-aware bias handling or stationary bias re-estimation.
+- Evaluate a quaternion-based Mahony or Madgwick filter.
+- Add a calibrated magnetometer or external heading reference if stable yaw is required.
+- Use wrap-aware angle blending and proper body-rate/Euler-rate conversion.
+- Profile rendering time and use clipping/depth buffering if mesh complexity grows.
