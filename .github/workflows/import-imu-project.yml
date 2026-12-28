@@ -1,0 +1,38 @@
+name: Import IMU Aircraft Attitude Visualizer
+
+on:
+  push:
+    paths:
+      - "project-upload/IMU-Aircraft-Attitude-Visualizer.tar.xz"
+
+permissions:
+  contents: write
+
+jobs:
+  unpack-project:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Extract the project bundle
+        run: |
+          tar -xJf project-upload/IMU-Aircraft-Attitude-Visualizer.tar.xz -C .
+          test -f IMU-Aircraft-Attitude-Visualizer/firmware/arduino/Doctor_Interface/Doctor_Interface.ino
+          test -f IMU-Aircraft-Attitude-Visualizer/firmware/arduino/Doctor_Interface/src/drivers/QMI8658.cpp
+          test -f IMU-Aircraft-Attitude-Visualizer/firmware/arduino/Doctor_Interface/src/graphics/GUI_Paint.cpp
+
+      - name: Commit extracted source tree
+        run: |
+          rm -rf project-upload
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A IMU-Aircraft-Attitude-Visualizer
+          if git diff --cached --quiet; then
+            echo "Project contents already up to date"
+          else
+            git commit -m "Import complete IMU aircraft visualizer source and drivers"
+            git push
+          fi
