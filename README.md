@@ -20,3 +20,12 @@ Start with the [project README](IMU-Aircraft-Attitude-Visualizer/README.md). Har
 > The attitude visualizer is an experimental embedded prototype, not a certified aircraft instrument or a safety-critical system. Yaw is gyro-integrated and will drift without an absolute heading reference.
 
 Third-party source notices are retained in the subproject. Review them before redistribution.
+
+## Force Sensor + IMU Interface
+
+A separate force-sensor diagnostic and integrated three-screen version are available here:
+
+**[Open Force Sensor + IMU Integration](IMU-Aircraft-Attitude-Visualizer/firmware/arduino/Force_Sensor_IMU_Integration/)**
+
+Run the diagnostic sketch first to check whether the analog signal on GPIO15 responds to pressing/releasing the sensor. The integrated sketch preserves the aircraft and IMU pages and adds a calibrated force gauge. It assumes an analog output in the 0–3.3 V range; bare load cells/HX711 modules need a different acquisition path. Read the integration README before wiring or calibration.
+
